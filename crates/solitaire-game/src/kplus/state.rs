@@ -140,6 +140,8 @@ impl State {
     /// Apply move and then sort the tableau piles
     pub fn apply_and_sort(&self, action: Action) -> Self {
         let mut new = self.apply(action);
+        // only have to sort if the tableau changes
+        // but doesn't seem to improve performance at all
         new.sort_piles();
         new
     }
