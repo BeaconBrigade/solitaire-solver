@@ -7,7 +7,7 @@ use crate::{
 };
 
 /// Representation of Solitaire using [K+ solitaire](https://web.engr.oregonstate.edu/~afern/papers/solitaire.pdf)
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct State {
     // pile.1 is the index where face up cards start
     pub tableau: [([Option<Card>; 19], u8); 7],
@@ -353,6 +353,24 @@ impl State {
 impl Default for State {
     fn default() -> Self {
         Self::new(Deck::new_shuffled())
+    }
+}
+
+impl std::hash::Hash for State {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        // don't hash trailing None's
+        for pile in self.tableau {
+            pile.1.hash(state);
+            for c in pile.0.iter().flatten() {
+                c.hash(state);
+            }
+        }
+        for pile in self.foundation {
+            for c in pile.iter().flatten() {
+                c.hash(state);
+            }
+        }
+        self.talon.hash(state);
     }
 }
 
