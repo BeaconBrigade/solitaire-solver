@@ -319,6 +319,15 @@ pub fn apply_all_dominances(
 /// Decide if a move can be played safely, assumes that every previous move
 /// was safe.
 pub fn is_dominance(state: &State, action: Action) -> bool {
+    if matches!(action.from.location, Location::Talon) {
+        // only allow moves from the top of the pile and
+        // require we are at the top of the pile
+        if action.from.idx != state.talon.2 + state.talon.3 - 1
+            || action.from.idx as i8 != state.talon.1
+        {
+            return false;
+        }
+    }
     if matches!(action.to.location, Location::Foundation(_)) {
         if is_safe_to_foundation(state, action) {
             return true;
