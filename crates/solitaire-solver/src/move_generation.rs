@@ -2,11 +2,16 @@
 //!
 //! This is where the solver generates the moves to evaluate
 
+use std::cmp;
+
+use lru::LruCache;
 use solitaire_game::{
-    common::{find_last_idx, Coord, Location},
+    common::{find_last, find_last_idx, Coord, Location},
     deck::{Card, Suit, Value},
     kplus::{action::Action, state::State},
 };
+
+use crate::RootPath;
 
 pub fn generate_moves(state: &State) -> Vec<Action> {
     // for each available card in the talon we need to check:
@@ -50,6 +55,8 @@ pub fn generate_moves(state: &State) -> Vec<Action> {
     let mut from = Coord::new(Location::Tableau(0), 0);
     for (p, pile) in state.tableau.iter().enumerate() {
         from.location = Location::Tableau(p as u8);
+        // if the pile is empty nothing happens, so just assign that to zero
+        let last_idx = find_last_idx(pile.0.iter(), |c| c.is_some()).unwrap_or(0);
         for (i, card) in pile.0[pile.1 as usize..].iter().flatten().enumerate() {
             from.idx = pile.1 + i as u8;
             // if the king is already at the base, it won't have any tableau moves
@@ -59,13 +66,35 @@ pub fn generate_moves(state: &State) -> Vec<Action> {
             } else {
                 &tableau_targets
             };
-            find_moves(
-                &mut moves,
-                from,
-                card,
-                Some(&foundation_targets),
-                tt,
-            );
+            // if we aren't the top card, we can't go to the foundation
+            let ft = if i == last_idx {
+                Some(&foundation_targets)
+            } else {
+                None
+            };
+            // check (5.4.2) from https://arxiv.org/pdf/1906.12314
+            // if we're moving a stack of cards, only do so if we can immediately
+            // move the uncovered card to the foundation or we move the entire pile
+            if from.idx > pile.1 {
+                // create a test action to see if we would immediately move the
+                // above card.
+                let a = Action::new(
+                    Coord {
+                        location: Location::Tableau(p as u8),
+                        idx: from.idx - 1,
+                    },
+                    // to location doesn't matter for the check
+                    Coord {
+                        location: Location::Foundation(0),
+                        idx: 0,
+                    },
+                );
+                if is_safe_to_foundation(state, a) {
+                    find_moves(&mut moves, from, card, ft, tt);
+                }
+            } else {
+                find_moves(&mut moves, from, card, ft, tt);
+            }
         }
     }
 
@@ -237,6 +266,102 @@ fn tableau_targets(tableau: &[([Option<Card>; 19], u8); 7]) -> [Option<(Card, Co
     }
 
     tableau_targets
+}
+
+/// Continually apply dominances until there aren't anymore. Returns the resulting
+/// state and the actions available at that state.
+pub fn apply_all_dominances(
+    root_path: &mut RootPath,
+    mut state: State,
+    move_cache: &mut LruCache<State, Vec<Action>>,
+) -> State {
+    loop {
+        let actions = match move_cache.get(&state) {
+            Some(a) => a.clone(),
+            None => {
+                let actions = generate_moves(&state);
+                move_cache.put(state, actions.clone());
+                actions
+            }
+        };
+
+        if let Some(a) = actions.iter().copied().find(|&a| is_dominance(&state, a)) {
+            // println!("\tfound dominance {:?} -> {:?}", state.get(a.from), a.to);
+            let new = state.apply_and_sort(a);
+            if new == state {
+                println!("{actions:?}");
+                println!("{state:?}\n");
+                println!(
+                    "{:?} -> {:?}- ({:?})",
+                    a.from,
+                    a.to,
+                    state.get(a.from).unwrap()
+                );
+                println!(
+                    "{:?}",
+                    state
+                        .foundation
+                        .into_iter()
+                        .map(|p| find_last(p.iter(), |c| c.is_some()).copied().flatten())
+                        .collect::<Vec<_>>()
+                );
+                assert!(false);
+            }
+            state = new;
+            root_path.insert(state);
+            continue;
+        }
+        // no dominance was applied; return the actions and resultant state
+        return state;
+    }
+}
+
+/// Decide if a move can be played safely, assumes that every previous move
+/// was safe.
+pub fn is_dominance(state: &State, action: Action) -> bool {
+    if matches!(action.to.location, Location::Foundation(_)) {
+        if is_safe_to_foundation(state, action) {
+            return true;
+        }
+    }
+
+    false
+}
+
+/// check for safe moves to foundations (5.4.1). assumes move is going
+/// to the foundation. checks if the card is next card for that foundation
+/// pile.
+///
+/// taken from [https://arxiv.org/pdf/1906.12314]()
+fn is_safe_to_foundation(state: &State, action: Action) -> bool {
+    let card = state.get(action.from).unwrap();
+    let mut highest_val = [0, 0, 0, 0];
+    for p in state.foundation {
+        let c = find_last(p.iter(), |c| c.is_some()).copied().flatten();
+        if let Some(c) = c {
+            highest_val[c.suit as usize] = c.value as usize;
+        }
+        // default zero val works since values start at 1
+    }
+    // make sure the move is possible
+    if card.value as usize - 1 != highest_val[card.suit as usize] {
+        return false;
+    }
+
+    // can be at most three more than it's matching colour
+    if card.value as usize > highest_val[card.colour_pair().suit as usize] + 3 {
+        return false;
+    }
+    // can be at most two more than the opposite colours
+    let opp_count = cmp::min(
+        highest_val[card.colour_opposite().suit as usize],
+        highest_val[card.colour_opposite().colour_pair().suit as usize],
+    );
+    if card.value as usize > opp_count + 2 {
+        return false;
+    }
+
+    true
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@ use lru::LruCache;
 use solitaire_game::kplus::{action::Action, state::State};
 
 use crate::{
-    greedy::GreedySolver, heuristic::h2, move_generation::generate_moves, Eval, RootPath, Solver,
+    Eval, RootPath, Solver, greedy::GreedySolver, heuristic::h2, move_generation::{apply_all_dominances, generate_moves}
 };
 
 pub struct NestedRolloutSolver {
@@ -38,6 +38,11 @@ impl NestedRolloutSolver {
         let horizon = root_path.len();
         while !state.is_win() {
             root_path.insert(state);
+            let new_state = apply_all_dominances(root_path, state, &mut self.move_cache);
+            if state != new_state {
+                println!("some dominance happened");
+            }
+            state = new_state;
 
             let mut max = (Eval::Loss, None);
             // for now, only greedy gets to use the move cache
