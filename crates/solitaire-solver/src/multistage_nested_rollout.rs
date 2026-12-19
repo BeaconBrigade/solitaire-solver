@@ -3,7 +3,11 @@ use std::{array, num::NonZeroUsize};
 use lru::LruCache;
 use solitaire_game::kplus::{action::Action, state::State};
 
-use crate::{Eval, RootPath, Solver, greedy::GreedySolver, move_generation::{apply_all_dominances, generate_moves}};
+use crate::{
+    greedy::GreedySolver,
+    move_generation::{apply_all_dominances, generate_moves},
+    Eval, RootPath, Solver,
+};
 
 pub struct MultistageNestedRolloutSolver<const N: usize> {
     eval_caches: [Vec<LruCache<State, Eval>>; N],

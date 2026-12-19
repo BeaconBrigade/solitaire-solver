@@ -2,14 +2,18 @@
 ///
 use std::{fmt::Display, str::FromStr};
 
-use rand::seq::SliceRandom;
+use rand::{seq::SliceRandom, Rng};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Deck(pub [Card; 52]);
 
 impl Deck {
     pub fn new_shuffled() -> Self {
-        let mut rng = rand::thread_rng();
+        let rng = rand::thread_rng();
+        Self::new_with_rng(rng)
+    }
+
+    pub fn new_with_rng(mut rng: impl Rng) -> Self {
         let mut deck = ORDERED;
         deck.shuffle(&mut rng);
 

@@ -4,7 +4,10 @@ use lru::LruCache;
 use solitaire_game::kplus::{action::Action, state::State};
 
 use crate::{
-    Eval, RootPath, Solver, greedy::GreedySolver, heuristic::h2, move_generation::{apply_all_dominances, generate_moves}
+    greedy::GreedySolver,
+    heuristic::h2,
+    move_generation::{apply_all_dominances, generate_moves},
+    Eval, RootPath, Solver,
 };
 
 pub struct NestedRolloutSolver {
@@ -39,9 +42,6 @@ impl NestedRolloutSolver {
         while !state.is_win() {
             root_path.insert(state);
             let new_state = apply_all_dominances(root_path, state, &mut self.move_cache);
-            if state != new_state {
-                println!("some dominance happened");
-            }
             state = new_state;
 
             let mut max = (Eval::Loss, None);

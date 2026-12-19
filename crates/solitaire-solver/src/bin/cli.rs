@@ -2,11 +2,13 @@ use std::{
     env,
     fmt::Write,
     fs::File,
+    hash::{DefaultHasher, Hash, Hasher},
     io::{self, Read},
     str::FromStr,
     time::{Duration, Instant},
 };
 
+use rand::{rngs::StdRng, SeedableRng};
 use solitaire_game::{deck::Deck, kplus::KPlusSolitaire};
 use solitaire_solver::{
     greedy::GreedySolver,
@@ -59,7 +61,7 @@ fn main() {
             }
             solve(buf, method, json, n);
         }
-        "random" => print_random(),
+        "random" => gen_random(args.next()),
         "verify" => {
             let Some(deck_path) = args.next() else {
                 print_no_path();
@@ -203,12 +205,20 @@ fn print_help() {
     println!("\t\tavailable methods: greedy, nested, multistage");
     println!("\t\tn: level of nesting for applicable solvers (comma separated list of length two for multistage)");
     println!("\tverify <path> <solution-path>: apply moves from to a state and verify if they solve the puzzle");
-    println!("\trandom: generate a random deck seed");
+    println!("\trandom: <seed> generate a random deck seed");
     println!("\thelp: print out this help message");
 }
 
-fn print_random() {
-    let deck = Deck::new_shuffled();
+fn gen_random(seed: Option<String>) {
+    let rng = match seed {
+        Some(s) => {
+            let mut hasher = DefaultHasher::new();
+            s.hash(&mut hasher);
+            StdRng::seed_from_u64(hasher.finish())
+        }
+        None => StdRng::from_entropy(),
+    };
+    let deck = Deck::new_with_rng(rng);
     println!("{deck}");
 }
 

@@ -13,17 +13,53 @@ use solitaire_game::{
 
 use crate::RootPath;
 
+/// env var switch to disable action ordering
+fn kplus_ordering() -> bool {
+    static ONCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ONCE.get_or_init(|| match std::env::var("ORDER") {
+        Ok(v) if v.eq_ignore_ascii_case("off") || v.eq_ignore_ascii_case("none") => false,
+        _ => true,
+    })
+}
+
+/// Bjarnason 4.4 action ordering: tableau to foundation move that reveals a
+/// face down card, then any move to the foundation, tableau to tableau that
+/// reveals face down card, talon to tableau, foundation to tableau,
+/// tableau to tableau without reveal.
+fn action_priority(state: &State, a: &Action) -> u8 {
+    match (a.from.location, a.to.location) {
+        (Location::Tableau(_), Location::Foundation(_)) => {
+            if let Location::Tableau(p) = a.from.location {
+                let pile = &state.tableau[p as usize];
+                if a.from.idx == pile.1 && a.from.idx > 0 {
+                    1
+                } else {
+                    2
+                }
+            } else {
+                2
+            }
+        }
+        (Location::Talon, Location::Foundation(_)) => 2,
+        (Location::Tableau(_), Location::Tableau(_)) => {
+            if let Location::Tableau(p) = a.from.location {
+                let pile = &state.tableau[p as usize];
+                if a.from.idx == pile.1 && a.from.idx > 0 {
+                    3
+                } else {
+                    6
+                }
+            } else {
+                6
+            }
+        }
+        (Location::Talon, Location::Tableau(_)) => 4,
+        (Location::Foundation(_), Location::Tableau(_)) => 5,
+        _ => 7,
+    }
+}
+
 pub fn generate_moves(state: &State) -> Vec<Action> {
-    // for each available card in the talon we need to check:
-    // - can it move to any column in the foundation (max 1)
-    // - can it move to any column in the tableau
-    // for each card in the tableau we have to check:
-    // - can it go to the foundation (only the top card)
-    // - can it go to another tableau pile (all face up cards)
-    // for each top card in the foundation
-    // - can it go to the top of any tableau pile
-    // TODO: implement pruning of stupid moves
-    // e.g.: moving an ace from foundation to tableau
     let mut moves = Vec::new();
 
     // find all possible destination cards
@@ -67,14 +103,18 @@ pub fn generate_moves(state: &State) -> Vec<Action> {
                 &tableau_targets
             };
             // if we aren't the top card, we can't go to the foundation
-            let ft = if i == last_idx {
+            let ft = if from.idx == last_idx as u8 {
                 Some(&foundation_targets)
             } else {
                 None
             };
             // check (5.4.2) from https://arxiv.org/pdf/1906.12314
-            // if we're moving a stack of cards, only do so if we can immediately
-            // move the uncovered card to the foundation or we move the entire pile
+            // if we're moving part of a pile to another tableau pile, only
+            // generate those tableau moves if the exposed card can be built
+            // to the foundation. Foundation moves of the top card are NOT
+            // part of this dominance and must always be generated: otherwise
+            // e.g. the last ace on top of a complete K->A run can never go up
+            // because the 2 below it is not (yet) foundation buildable.
             if from.idx > pile.1 {
                 // create a test action to see if we would immediately move the
                 // above card.
@@ -89,8 +129,14 @@ pub fn generate_moves(state: &State) -> Vec<Action> {
                         idx: 0,
                     },
                 );
-                if is_safe_to_foundation(state, a) {
+                // Solvitaire uses a weaker version (if the card *could* go the foundation),
+                // but they prove that we can use this stronger dominance.
+                if is_safe_to_foundation(state, state.get(a.from).unwrap(), false) {
                     find_moves(&mut moves, from, card, ft, tt);
+                } else if ft.is_some() {
+                    // partial pile move is dominated away, but the top card's
+                    // foundation move (if any) survives
+                    find_moves(&mut moves, from, card, ft, &[None; 7]);
                 }
             } else {
                 find_moves(&mut moves, from, card, ft, tt);
@@ -105,7 +151,17 @@ pub fn generate_moves(state: &State) -> Vec<Action> {
         };
         let from = Coord::new(Location::Foundation(p as u8), i as u8);
         let card = state.foundation[p][i].unwrap();
+        // don't consider moves where the card would have to immediately go
+        // back to the foundation
+        if should_ban_worry_back(state, card) {
+            continue;
+        }
         find_moves(&mut moves, from, &card, None, &tableau_targets);
+    }
+
+    // order actions following Bjarnason, (default on)
+    if kplus_ordering() {
+        moves.sort_by_key(|a| action_priority(state, a));
     }
 
     moves
@@ -268,13 +324,18 @@ fn tableau_targets(tableau: &[([Option<Card>; 19], u8); 7]) -> [Option<(Card, Co
     tableau_targets
 }
 
-/// Continually apply dominances until there aren't anymore. Returns the resulting
-/// state and the actions available at that state.
+/// Continually apply dominances until there aren't anymore. Returns the
+/// resulting state and the actions available at that state.
 pub fn apply_all_dominances(
     root_path: &mut RootPath,
     mut state: State,
     move_cache: &mut LruCache<State, Vec<Action>>,
 ) -> State {
+    // respect dominance ban (rollout solvers are often better without them)
+    static ONCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ONCE.get_or_init(|| std::env::var_os("NO_DOMINANCES").is_some()) {
+        return state;
+    }
     loop {
         let actions = match move_cache.get(&state) {
             Some(a) => a.clone(),
@@ -286,27 +347,7 @@ pub fn apply_all_dominances(
         };
 
         if let Some(a) = actions.iter().copied().find(|&a| is_dominance(&state, a)) {
-            // println!("\tfound dominance {:?} -> {:?}", state.get(a.from), a.to);
             let new = state.apply_and_sort(a);
-            if new == state {
-                println!("{actions:?}");
-                println!("{state:?}\n");
-                println!(
-                    "{:?} -> {:?}- ({:?})",
-                    a.from,
-                    a.to,
-                    state.get(a.from).unwrap()
-                );
-                println!(
-                    "{:?}",
-                    state
-                        .foundation
-                        .into_iter()
-                        .map(|p| find_last(p.iter(), |c| c.is_some()).copied().flatten())
-                        .collect::<Vec<_>>()
-                );
-                assert!(false);
-            }
             state = new;
             root_path.insert(state);
             continue;
@@ -316,25 +357,43 @@ pub fn apply_all_dominances(
     }
 }
 
-/// Decide if a move can be played safely, assumes that every previous move
-/// was safe.
+/// decide if a move can be played safely (sourced from Solvitaire)
 pub fn is_dominance(state: &State, action: Action) -> bool {
-    if matches!(action.from.location, Location::Talon) {
-        // only allow moves from the top of the pile and
-        // require we are at the top of the pile
-        if action.from.idx != state.talon.2 + state.talon.3 - 1
-            || action.from.idx as i8 != state.talon.1
-        {
-            return false;
-        }
+    if !matches!(action.to.location, Location::Foundation(_)) {
+        return false;
     }
-    if matches!(action.to.location, Location::Foundation(_)) {
-        if is_safe_to_foundation(state, action) {
-            return true;
+    match action.from.location {
+        Location::Tableau(_) => {
+            is_safe_to_foundation(state, state.get(action.from).unwrap(), false)
         }
+        Location::Talon => {
+            // only allow moves from the top of the pile and
+            // require we are at the top of the pile.
+            //
+            // moves from the top of the pile aren't necessarily free
+            // because the kplus action collapse means some talon moves
+            // cycle through the Talon which changes what cards are available.
+            // If the the top card is the special index however, no available
+            // cards change. Solvitaire just bans all talon dominances.
+            if action.from.idx != state.talon.2 + state.talon.3 - 1
+                || action.from.idx as i8 != state.talon.1
+            {
+                return false;
+            }
+            is_safe_to_foundation(state, state.get(action.from).unwrap(), false)
+        }
+        _ => false,
     }
+}
 
-    false
+/// we ban worry backs following Solvitaire's idea: if a card can be safely
+/// built to the foundation immediately we ban it.
+///
+/// Bjarnason has a slightly stronger rule where a worry back is banned whenever all foundations are
+/// built up to two less than the worried card. The safe to foundation allows the foundation of
+/// the other suit of the worried card to be three less than the worried card.
+fn should_ban_worry_back(state: &State, card: Card) -> bool {
+    is_safe_to_foundation(state, card, true)
 }
 
 /// check for safe moves to foundations (5.4.1). assumes move is going
@@ -342,8 +401,10 @@ pub fn is_dominance(state: &State, action: Action) -> bool {
 /// pile.
 ///
 /// taken from [https://arxiv.org/pdf/1906.12314]()
-fn is_safe_to_foundation(state: &State, action: Action) -> bool {
-    let card = state.get(action.from).unwrap();
+///
+/// assume_possible doesn't check if the card we're moving is the next foundation
+/// card. this is for banning worry backs.
+fn is_safe_to_foundation(state: &State, card: Card, assume_possible: bool) -> bool {
     let mut highest_val = [0, 0, 0, 0];
     for p in state.foundation {
         let c = find_last(p.iter(), |c| c.is_some()).copied().flatten();
@@ -353,7 +414,7 @@ fn is_safe_to_foundation(state: &State, action: Action) -> bool {
         // default zero val works since values start at 1
     }
     // make sure the move is possible
-    if card.value as usize - 1 != highest_val[card.suit as usize] {
+    if !assume_possible && card.value as usize - 1 != highest_val[card.suit as usize] {
         return false;
     }
 
@@ -449,15 +510,12 @@ mod tests {
         let game = game.state;
         let moves = generate_moves(&game);
         let set: HashSet<Action> = moves.into_iter().collect();
-        let required = [
-            a!(fd!(0, 12), tb!(0, 0)),
-            a!(fd!(1, 12), tb!(0, 0)),
-            a!(fd!(2, 12), tb!(0, 0)),
-            a!(ta!(0), tb!(0, 0)),
-            a!(ta!(0), fd!(3, 12)),
-        ]
-        .into_iter()
-        .collect();
+        // the three worry backs of the foundation kings used to be generated,
+        // but they are pointless loops: each king would be immediately safely
+        // buildable again, so they are banned by default now
+        let required = [a!(ta!(0), tb!(0, 0)), a!(ta!(0), fd!(3, 12))]
+            .into_iter()
+            .collect();
 
         assert_eq!(set, required);
     }

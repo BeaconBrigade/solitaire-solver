@@ -71,15 +71,18 @@ def summarize_lengths(values):
 
 def build_binary():
     print("Building latest release binary...")
-    subprocess.run(["cargo", "build", "--release"], check=True)
+    subprocess.run(["cargo", "build", "--release", "--bin", "cli", "-F=build-cli"], check=True)
 
 
-def generate_seeds(n):
+def generate_seeds(n, deterministic=False):
     print(f"Generating {n} seeds...")
     seeds = []
-    for _ in range(n):
+    for i in range(n):
+        args = ["../../target/release/cli", "random"]
+        if deterministic:
+            args.append(str(i))
         seed = subprocess.run(
-            ["../../target/release/cli", "random"],
+            args,
             capture_output=True,
             text=True,
             check=True
@@ -162,12 +165,13 @@ def main():
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--nest")
     parser.add_argument("--timeout", type=int, default=600, help="pass 0 for no timeout (seconds)")
+    parser.add_argument("--deterministic", action="store_true", help="Generate deterministic seeds")
 
     args = parser.parse_args()
 
     build_binary()
 
-    seeds = generate_seeds(args.iterations)
+    seeds = generate_seeds(args.iterations, args.deterministic)
 
     successes = 0
     failures = 0
@@ -221,7 +225,8 @@ def main():
                     success=successes,
                     timeout=timeouts,
                     fail=failures-timeouts,
-                    invalid=invalid_solutions
+                    invalid=invalid_solutions,
+                    wr=successes/(successes+failures)
                 )
                 pbar.update(1)
         except KeyboardInterrupt:

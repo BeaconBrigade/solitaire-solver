@@ -522,6 +522,7 @@ version = "0.1.0"
 dependencies = [
  "indexmap",
  "lru",
+ "rand",
  "rustc-hash",
  "serde",
  "serde_json",
