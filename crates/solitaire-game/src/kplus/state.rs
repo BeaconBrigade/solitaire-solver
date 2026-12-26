@@ -230,6 +230,33 @@ impl State {
         if from.location == Location::Talon && !self.is_reachable_talon(from.idx) {
             return false;
         }
+        // the destination must be exactly the first free slot of the pile:
+        // 0 for an empty pile, one past the top card otherwise. An action
+        // whose to.idx points into the empty region above a pile's top is
+        // malformed for this state (this happens when an action generated
+        // against one pile ordering is applied to a differently ordered
+        // state); without this check it can panic in apply's multi card
+        // copy or leave a gap in the pile.
+        match to.location {
+            Location::Foundation(i) => {
+                let first_free =
+                    find_last_idx(self.foundation[i as usize].into_iter(), |c| c.is_some())
+                        .map_or(0, |j| j + 1);
+                if to.idx as usize != first_free {
+                    return false;
+                }
+            }
+            Location::Tableau(i) => {
+                let first_free =
+                    find_last_idx(self.tableau[i as usize].0.into_iter(), |c| c.is_some())
+                        .map_or(0, |j| j + 1);
+                if to.idx as usize != first_free {
+                    return false;
+                }
+            }
+            // talon destinations were already rejected
+            Location::Talon => {}
+        }
         // get the card from will have to move to
         let placement_item = if to.idx > 0 {
             let above = Coord::new(to.location, to.idx - 1);

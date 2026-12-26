@@ -523,11 +523,14 @@ impl KPlusGame {
                 let handle = Arc::try_unwrap(self.solver_move.take().unwrap().1).unwrap();
                 let res = handle.join();
                 if let Ok(Some(a)) = res {
-                    let mut s = self.game.state;
                     self.game.do_sorted_move(a);
                     self.root_path.insert(self.game.state);
-                    s = s.apply_and_sort(a);
-                    self.sorted_root_path.insert(s);
+                    // use sorted state to apply the move generated from
+                    // a sorted state
+                    let mut s = self.game.state;
+                    s.sort_piles();
+                    self.sorted_root_path
+                        .insert(s.apply_and_sort(a));
                 } else {
                     // stop searching for moves if there aren't any
                     self.solver_move = None;
