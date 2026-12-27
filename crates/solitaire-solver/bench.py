@@ -3,6 +3,7 @@
 import argparse
 import datetime
 import math
+import os
 import subprocess
 import json
 import numpy as np
@@ -241,6 +242,8 @@ def main():
     print(f"iterations: {args.iterations}")
     print(f"jobs: {args.jobs}")
     print(f"nest: {args.nest}")
+    print(f"deterministic: {args.deterministic}")
+    print(f"dominance banned: {os.environ.get('NO_DOMINANCE') is not None}")
     print()
 
     print(f"successes: {successes}")
