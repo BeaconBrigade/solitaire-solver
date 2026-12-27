@@ -226,7 +226,7 @@ def main():
                     timeout=timeouts,
                     fail=failures-timeouts,
                     invalid=invalid_solutions,
-                    wr=successes/(successes+failures)
+                    wr=f"{successes/(successes+failures):.3f}"
                 )
                 pbar.update(1)
         except KeyboardInterrupt:
